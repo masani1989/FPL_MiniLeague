@@ -165,17 +165,18 @@ async def get_winnings_summary(
     return [r for r in rows if r["manager_id"] in valid_ids]
 
 
-async def get_recent_refresh(season_id: str = config.SEASON_ID) -> dict | None:
+async def is_refresh_complete(gameweek_id: int) -> bool:
+    """Return True if the given gameweek has a 'complete and refreshed' log row."""
     client = await get_client()
     response = (
         await client.table("data_refresh_log")
-        .select("*")
-        .order("refreshed_at", desc=True)
+        .select("id")
+        .eq("gameweek_id", gameweek_id)
+        .eq("notes", f"Gameweek {gameweek_id} complete and refreshed")
         .limit(1)
         .execute()
     )
-    records = _to_records(response)
-    return records[0] if records else None
+    return bool(_to_records(response))
 
 
 async def upsert_telegram_chat(record: dict) -> None:

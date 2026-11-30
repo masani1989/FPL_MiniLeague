@@ -150,7 +150,8 @@ async def announce_gameweek_results(telegram_app) -> None:
         if not deadline:
             continue
         deadline_dt = _parse_deadline(deadline)
-        if gw.get("finished") and deadline_dt < now_utc:
+        is_complete = await db.is_refresh_complete(gw['id'])
+        if gw.get("finished") and deadline_dt < now_utc and is_complete:
             await announce_lms_elimination(telegram_app)
             await announce_cc_round(telegram_app)
             agent = OllamaAgent()
@@ -172,10 +173,11 @@ async def announce_monthly_results(telegram_app) -> None:
     if not is_finished:
         return
     phases = await get_phases()
+    is_complete = await db.is_refresh_complete(recent_gw)
     for month_name, gws in phases.items():
         if recent_gw == gws[-1]:
             rows = await get_standings("monthly", month=month_name)
-            if rows.get("standings"):
+            if rows.get("standings") and is_complete:
                 agent = OllamaAgent()
                 mn_res_prompt = f"Summarise the {month_name} monthly standings, top performers and winner(s). " \
                                 f"Make it presenatable for whatsapp and telegram. Avoid long paragraphs." \
@@ -212,36 +214,28 @@ async def announce_lms_elimination(telegram_app) -> None:
     if not is_finished or not recent_gw:
         return
 
-    # if gameweek is already processed, announce based on data in db lms tables
+    # If the gameweek is already processed, announce based on data in the LMS tables.
     if is_finished and recent_gw:
         contest = await db.get_lms_contest(config.SEASON_ID, config.FPL_LEAGUE_ID)
         db_result = await db.get_lms_eliminated_managers(contest["id"], recent_gw) if contest else None
-        if not db_result:
+        if db_result:
+            eliminated_player_name = db_result[0]["player_name"]
+            coin_toss_required = db_result[0]["coin_toss_required"]
+            alive_after = await db.get_lms_standings_rows(contest["id"]) if contest else []
+            alive_after_count = sum(1 for r in alive_after if r.get("is_alive")) if alive_after else 0
+            completed = alive_after_count == 1
+
+            text = (
+                f"🛡️ Last Man Standing — Gameweek {recent_gw}:\n"
+                f"❌ {eliminated_player_name} has been eliminated!\n"
+                f"🧍 {alive_after_count} survivors remain."
+            )
+            if coin_toss_required:
+                text += "\n🪙 Tie was decided by a coin toss."
+            if completed:
+                text += "\n🏆 We have a Last Man Standing winner!"
+            await _send_to_active_chats(telegram_app, text, "lms_elimination", f"gw_{recent_gw}")
             return
-        eliminated_player_name = db_result[0]["player_name"]
-        coin_toss_required = db_result[0]["coin_toss_required"]
-        # alive_after = await db.get_lms_standings_rows(contest["id"]) if contest else None
-        # alive_after = len(alive_after[alive_after["is_alive"] == True]) if alive_after else 0
-
-        alive_after = await db.get_lms_standings_rows(contest["id"]) if contest else []
-        alive_after_count = sum(1 for r in alive_after if r.get("is_alive")) if alive_after else 0
-
-        if alive_after_count == 1:
-            completed = True
-        else:
-            completed = False
-
-        text = (
-            f"🛡️ Last Man Standing — Gameweek {recent_gw}:\n"
-            f"❌ {eliminated_player_name} has been eliminated!\n"
-            f"🧍 {alive_after_count} survivors remain."
-        )
-        if coin_toss_required:
-            text += "\n🪙 Tie was decided by a coin toss."
-        if completed:
-            text += "\n🏆 We have a Last Man Standing winner!"
-        await _send_to_active_chats(telegram_app, text, "lms_elimination", f"gw_{recent_gw}")
-        return
 
     summary = await run_lms_for_gw(recent_gw)
     if summary.get("status") != "ok" or not summary.get("eliminated"):
@@ -261,14 +255,24 @@ async def announce_lms_elimination(telegram_app) -> None:
     await _send_to_active_chats(telegram_app, text, "lms_elimination", f"gw_{recent_gw}")
 
 
+def _abbreviate_name(name: str) -> str:
+    """Return 'First I' or the single word; fall back to TBC."""
+    parts = name.split()
+    if not parts:
+        return "TBC"
+    if len(parts) == 1:
+        return parts[0]
+    return f"{parts[0]} {parts[1][0]}"
+
+
 async def _cc_match_grid(matches: list[dict], recent_gw: int) -> str:
     """Format matches as a Markdown table for image rendering."""
     if not matches:
         return "No matches recorded."
     lines = ["| Home | Score | Away |"]
     for m in matches:
-        home = (m.get("home_manager_name") or "TBC").split()[0] + " " + (m.get("home_manager_name") or "TBC").split()[1][0]
-        away = (m.get("away_manager_name") or "TBC").split()[0] + " " + (m.get("away_manager_name") or "TBC").split()[1][0]
+        home = _abbreviate_name(m.get("home_manager_name") or "TBC")
+        away = _abbreviate_name(m.get("away_manager_name") or "TBC")
         home_score = "" if m.get("home_score") is None else str(m["home_score"])
         away_score = "" if m.get("away_score") is None else str(m["away_score"])
         lines.append(f"| {home} | {home_score} - {away_score} | {away} |")

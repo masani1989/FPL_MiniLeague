@@ -131,6 +131,12 @@ def refresh_all():
 
     refGw(gw=latest_gw[0], gwStatus=latest_gw[1])
     _compute_and_upsert_winnings(manager_id_map, gameweek_id_map, latest_gw)
+    if latest_gw[1]:
+        db.log_data_refresh(
+            gameweek_id=gameweek_id_map.get(latest_gw[0]),
+            status="success",
+            notes=f"Gameweek {latest_gw[0]} complete and refreshed",
+        )
 
 
 def refMnth(g, manager_id_map=None, gameweek_id_map=None):
