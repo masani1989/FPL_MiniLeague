@@ -4,7 +4,7 @@ on:
   schedule:
     # Run at 7 minutes past every 6 hours on weekends, mondays, and tuesdays.
     # Run at 7 minutes past every 12 hours on wednesdays, thursdays, and fridays.
-    - cron: '0,15,30,45 12-18 * * 1,2'
+    - cron: '0,15,30,45 12-23 * * 1,2'
     - cron: '7 */12 * * *'
   workflow_dispatch:
 
